@@ -1,0 +1,25 @@
+# تنبيهات العدامة: كل يوم الساعة 9 الصبح بتوقيت السعودية (06:00 UTC)
+# ويفتح قاعدة البيانات يومياً عشان Supabase المجاني ما يوقف المشروع
+name: daily-reminders
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Send reminders
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          ADAMA_BOT_PIN: ${{ secrets.ADAMA_BOT_PIN }}
+          WHATSAPP_RECIPIENTS: ${{ secrets.WHATSAPP_RECIPIENTS }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_IDS: ${{ secrets.TELEGRAM_CHAT_IDS }}
+          APP_URL: ${{ vars.APP_URL }}
+        run: python tools/reminders.py

@@ -1,0 +1,4 @@
+tools/adama_data.json
+adama-backup-*.json
+*.db
+.DS_Store
