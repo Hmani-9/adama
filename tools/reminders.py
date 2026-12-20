@@ -10,10 +10,11 @@
 ما ينرسل للمستأجرين أي شي.
 
 الأسرار تنقرا من أسرار GitHub (Settings ← Secrets and variables ← Actions)، ما تنكتب هنا:
-  SUPABASE_URL, SUPABASE_KEY, ADAMA_BOT_PIN
-  WHATSAPP_RECIPIENTS=+9665XXXXXXXX:key1,+9665YYYYYYYY:key2
+  ADAMA_BOT_PIN                                    (لازم: كلمة سر حساب «التنبيهات»)
+  VAPID_PRIVATE_KEY                                (إشعارات الجوال من أيقونة الجرس)
   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_IDS=111,222     (اختياري)
-  APP_URL                                          (اختياري: رابط الصفحة)
+  WHATSAPP_RECIPIENTS=+9665XXXXXXXX:key1,...        (اختياري)
+  SUPABASE_URL, SUPABASE_KEY, APP_URL              (اختياري: تنقرا من config.js إذا ما انحطت)
 
 تجربة بدون إرسال:  python reminders.py --dry-run
 """
@@ -59,9 +60,31 @@ def days_word(n):
     return "يوم" if n == 1 else "يومين" if n == 2 else f"{n} أيام" if n <= 10 else f"{n} يوم"
 
 
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def page_config():
+    """يقرأ الرابط والمفتاح العام من config.js (نفس اللي تستخدمه الصفحة)."""
+    try:
+        with open(os.path.join(ROOT, "config.js"), encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return {}
+    return dict(re.findall(r'^\s*(\w+):\s*"([^"]*)"', text, re.M))
+
+
+CONFIG = page_config()
+
+
+def setting(name, key):
+    return env(name) or CONFIG.get(key, "")
+
+
 def fetch_data():
-    url = env("SUPABASE_URL").rstrip("/") + "/rest/v1/rpc/adama_get"
-    key = env("SUPABASE_KEY")
+    if not env("ADAMA_BOT_PIN"):
+        sys.exit("ناقص سر ADAMA_BOT_PIN في GitHub (كلمة سر حساب «التنبيهات»).")
+    url = setting("SUPABASE_URL", "url").rstrip("/") + "/rest/v1/rpc/adama_get"
+    key = setting("SUPABASE_KEY", "key")
     headers = {"Content-Type": "application/json", "apikey": key}
     if not key.startswith("sb_"):
         headers["Authorization"] = "Bearer " + key
@@ -155,9 +178,13 @@ def build_message(d, today, now):
         for number, name, days in sorted(ending, key=lambda x: x[2]):
             lines.append(f"• شقة {number} – {name}: باقي {days_word(days)}")
         lines.append("")
-    if env("APP_URL"):
-        lines.append(f'<a href="{env("APP_URL")}">افتح التطبيق</a>')
+    if app_url():
+        lines.append(f'<a href="{app_url()}">افتح التطبيق</a>')
     return "\n".join(lines).strip()
+
+
+def app_url():
+    return env("APP_URL") or "https://hmani-9.github.io/adama/"
 
 
 def to_whatsapp(html):
@@ -216,6 +243,56 @@ def send_telegram(message, backup=None):
     return ok, failed
 
 
+def push_text(d, today):
+    """نص قصير لإشعار الجوال: المتأخرين والإيجارات اللي قربت."""
+    due = installments(d, today)
+    soon = sorted([i for i in due if 0 <= i["days"] <= 14], key=lambda x: x["days"])
+    late = sorted([i for i in due if i["days"] < 0], key=lambda x: x["days"])
+    today_hit = [i for i in due if i["days"] in UPCOMING or (i["days"] < 0 and (-i["days"] in LATE or (-i["days"] > 14 and (-i["days"] - 14) % 15 == 0)))]
+    if not today_hit and not (today.weekday() == 6 and late):
+        return None
+    lines = []
+    for i in soon[:4]:
+        when = {0: "اليوم", 1: "بكرة", 7: "الأسبوع الجاي"}.get(i["days"], f"بعد {days_word(i['days'])}")
+        lines.append(f"🟡 شقة {i['unit']} – {i['tenant']}: {money(i['remaining'])} ر.س ({when})")
+    for i in late[:4]:
+        lines.append(f"🔴 شقة {i['unit']} – {i['tenant']}: متأخر {days_word(-i['days'])}")
+    extra = len(soon) + len(late) - len(lines)
+    if extra > 0:
+        lines.append(f"و{extra} غيرها")
+    title = f"عمارة {BUILDING}: " + ("إيجارات قربت" if soon and not late else "متأخرات" if late and not soon else "إيجارات قربت ومتأخرات")
+    return {"title": title, "body": "\n".join(lines), "url": app_url() + "#/alerts", "tag": "adama-" + today.isoformat()}
+
+
+def send_push(d, payload):
+    ok = failed = 0
+    subs = [s for s in d.get("push") or [] if s.get("endpoint") and s.get("keys")]
+    key = env("VAPID_PRIVATE_KEY")
+    if not (subs and key and payload):
+        return ok, failed
+    try:
+        from pywebpush import webpush, WebPushException
+    except ImportError:
+        print("إشعارات الجوال: مكتبة pywebpush مو مثبتة", file=sys.stderr)
+        return ok, len(subs)
+    for s in subs:
+        try:
+            webpush({"endpoint": s["endpoint"], "keys": s["keys"]}, json.dumps(payload, ensure_ascii=False),
+                    vapid_private_key=key, vapid_claims={"sub": "https://hmani-9.github.io"}, ttl=12 * 3600, timeout=30)
+            ok += 1
+        except WebPushException as e:
+            code = getattr(e.response, "status_code", None)
+            if code in (404, 410):  # الجهاز لغى الاشتراك، نتجاهله
+                print("إشعارات الجوال: اشتراك منتهي لـ", s.get("user", ""), file=sys.stderr)
+            else:
+                failed += 1
+                print("إشعارات الجوال: فشل الإرسال لـ", s.get("user", ""), code, file=sys.stderr)
+        except Exception as e:
+            failed += 1
+            print("إشعارات الجوال: فشل الإرسال", type(e).__name__, file=sys.stderr)
+    return ok, failed
+
+
 def main():
     dry = "--dry-run" in sys.argv
     now = datetime.now(RIYADH)
@@ -224,8 +301,10 @@ def main():
     backup = None
     if now.weekday() == 6:
         backup = (f"adama-backup-{now.date().isoformat()}.json", json.dumps(data, ensure_ascii=False).encode())
+    push = push_text(data, now.date())
     if dry:
         print(message or "ما فيه تنبيهات اليوم.")
+        print("\n--- إشعار الجوال ---\n" + (json.dumps(push, ensure_ascii=False, indent=1) if push else "ما فيه"))
         return 0
     total_failed = 0
     if message:
@@ -233,6 +312,10 @@ def main():
         total_failed += f1
     _, f2 = send_telegram(message, backup)
     total_failed += f2
+    p_ok, f3 = send_push(data, push)
+    total_failed += f3
+    if p_ok:
+        print("إشعارات الجوال:", p_ok)
     print("تم." if message else "ما فيه تنبيهات اليوم.", "فشل:" if total_failed else "", total_failed or "")
     return 1 if total_failed else 0
 

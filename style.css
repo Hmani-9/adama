@@ -386,3 +386,11 @@ button.btn.block, .send-grid .btn { width: 100%; }
   .receipt-card { box-shadow: none; border: 1.5px solid #ccc; }
 }
 @media print { .receipt-card, .r-head { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
+
+/* ===== التنبيهات والمحصّل ===== */
+.w-logout { display: flex; gap: 8px; }
+.icon-btn.bell { position: relative; }
+.icon-btn.bell .badge { position: absolute; top: -5px; inset-inline-start: -5px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--late); color: #fff; font-size: .72rem; font-weight: 700; line-height: 20px; text-align: center; box-shadow: 0 0 0 2px var(--card); }
+.hero .hero-sub { font-size: .8rem; opacity: .85; margin: -4px 0 12px; }
+.hero .hero-more { position: absolute; top: 14px; inset-inline-end: 16px; z-index: 1; color: #fff; opacity: .85; font-size: .8rem; text-decoration: none; padding: 4px 0; }
+.btn svg { vertical-align: -3px; }

@@ -5,7 +5,7 @@
 var CFG = window.ADAMA_CONFIG || {};
 var BUILDING = CFG.building || "العدامة";
 var PIN_KEY = "adama-pin", CACHE_KEY = "adama-cache";
-var EMPTY = { v: 1, units: [], tenants: [], contracts: [], schedule: [], payments: [], expenses: [], account: [] };
+var EMPTY = { v: 1, units: [], tenants: [], contracts: [], schedule: [], payments: [], expenses: [], account: [], push: [] };
 var AR_MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
 var EN_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 var FREQ = { 1: "دفعة سنوية", 2: "دفعتين بالسنة", 4: "كل ٣ شهور", 12: "شهري" };
@@ -96,11 +96,12 @@ function unitsInfo() {
 function summary() {
   var y = todayISO().slice(0, 4), due = installments(true);
   var late = due.filter(function (i) { return i.state === "late"; }), soon = due.filter(function (i) { return i.state === "today" || i.state === "soon"; });
-  var units = unitsInfo();
+  var units = unitsInfo(), yearInst = installments(false).filter(function (i) { return (i.due || "").slice(0, 4) === y; });
   return {
-    year: y,
+    year: y, yearInst: yearInst,
     totalRent: sum(units, function (u) { return u.rent; }),
-    collectedYear: sum(S.payments.filter(function (p) { return (pd(p.date) || "").slice(0, 4) === y; }), function (p) { return p.amount; }),
+    yearDue: sum(yearInst, function (i) { return i.amount; }), collectedYear: sum(yearInst, function (i) { return i.paid; }),
+    yearLeft: sum(yearInst, function (i) { return i.remaining; }),
     expensesAll: sum(S.expenses, function (e) { return e.amount; }),
     late: late, lateAmount: sum(late, function (i) { return i.remaining; }),
     soon: soon, soonAmount: sum(soon, function (i) { return i.remaining; }),
@@ -187,7 +188,7 @@ function login(p) {
   authErr = "";
   PIN = p; return rpc("adama_get", { p_pin: p }).then(function (j) {
     try { localStorage.setItem(PIN_KEY, p); } catch (e) {}
-    USER = j.user || ""; ROLE = j.role || ""; S = normalize(j.data); BASE = clone(S); VER = j.version; cache(); ready = true; net = "ok"; render();
+    USER = j.user || ""; ROLE = j.role || ""; S = normalize(j.data); BASE = clone(S); VER = j.version; cache(); ready = true; net = "ok"; render(); checkPush();
   }, function (e) { PIN = null; authErr = e.bad ? "كلمة السر غلط" : "ما قدرت أتصل. تأكد من الإنترنت وجرّب مرة ثانية."; render(); });
 }
 function status() {
@@ -273,11 +274,13 @@ function loginView() {
 function homeView() {
   var s = summary(), a = accountBalance(), h = +new Intl.DateTimeFormat("en-GB", { hour: "numeric", hour12: false, timeZone: "Asia/Riyadh" }).format(new Date());
   var greet = (h >= 4 && h < 12 ? "صباح الخير" : "مساء الخير") + " يا " + USER;
-  var pct = s.totalRent ? Math.min(s.collectedYear / s.totalRent * 100, 100) : 0, t = todayISO();
-  var o = '<header class="welcome"><div class="w-logout"><a class="icon-btn" href="#/more" title="الإعدادات">' + svg('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>', 20) + '</a></div>' +
+  var pct = s.yearDue ? Math.min(s.collectedYear / s.yearDue * 100, 100) : 0, t = todayISO();
+  var nAl = alertCount(s);
+  var o = '<header class="welcome"><div class="w-logout"><a class="icon-btn bell" href="#/alerts" title="التنبيهات" aria-label="التنبيهات' + (nAl ? " (" + nAl + ")" : "") + '">' + svg(BELL, 20) + (nAl ? '<span class="badge">' + nAl + "</span>" : "") + '</a><a class="icon-btn" href="#/more" title="الإعدادات">' + svg('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>', 20) + '</a></div>' +
     '<div class="w-greet">' + greet.split(" ").map(function (w, i) { return '<span style="animation-delay:' + (i * 0.12) + 's">' + esc(w) + "</span>"; }).join(" ") + "</div>" +
     '<h1 class="w-title"><span class="w-small">عمارة</span> ' + esc(BUILDING) + '</h1><div class="w-date">' + ardate(t) + " <i></i> " + hijri(t) + '</div><div id="save" class="save"></div></header>';
-  o += '<section class="hero"><div class="label">المحصّل في ' + s.year + '</div><div class="big">' + M(s.collectedYear) + ' <small>ر.س</small></div><div class="progress"><span style="width:' + pct + '%"></span></div>' +
+  o += '<section class="hero"><a class="hero-more" href="#/collected">التفاصيل ←</a><div class="label">المحصّل من إيجارات ' + s.year + '</div><div class="big">' + M(s.collectedYear) + ' <small>ر.س</small></div><div class="progress"><span style="width:' + pct + '%"></span></div>' +
+    '<div class="hero-sub">من أصل ' + M(s.yearDue) + " ر.س مستحقة في " + s.year + (s.yearLeft > 0 ? "، باقي " + M(s.yearLeft) : "، كلها انحصلت 👌") + "</div>" +
     '<div class="row"><div class="pill"><div class="label">الإيجار السنوي</div><b class="num">' + money(s.totalRent) + '</b></div><a class="pill" href="#/expenses"><div class="label">كل المصروفات</div><b class="num">' + money(s.expensesAll) + "</b></a></div></section>";
   o += '<a class="balance-widget" href="#/account"><div class="bw-top"><span class="bw-label">' + svg('<path d="M3 10 12 4l9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18"/>', 18) + ' رصيدنا في الحساب</span><span class="bw-edit">تعديل ←</span></div>' +
     '<div class="bw-amount">' + M(a.balance) + ' <small>ر.س</small></div><div class="bw-sub">' +
@@ -441,6 +444,106 @@ function accountView() {
     '<section class="card"><h2>آخر الحركات</h2><ul class="list">' + (a.moves.length ? a.moves.map(function (m) { return '<li class="item"><div class="main"><div class="title">' + esc(m.label) + '</div><div class="meta">' + ardate(m.at.slice(0, 10)) + '</div></div><div class="end amount ' + (m.amount >= 0 ? "pos" : "neg") + '"><span class="num">' + (m.amount >= 0 ? "+" : "−") + money(Math.abs(m.amount)) + "</span></div></li>"; }).join("") : '<div class="empty">ما فيه حركات بعد آخر تحديث للرصيد</div>') + "</ul></section>";
 }
 
+
+/* ---------------- تفاصيل المحصّل ---------------- */
+function collectedView() {
+  var s = summary(), groups = {}, order = [];
+  s.yearInst.forEach(function (i) { var k = String(i.contract_id); if (!groups[k]) { groups[k] = { unit: i.unit, unit_id: i.unit_id, tenant: i.tenant, list: [] }; order.push(k); } groups[k].list.push(i); });
+  order.sort(function (a, b) { return byNum(groups[a].unit, groups[b].unit); });
+  var o = back("#/", "الرئيسية") + '<div class="top"><div><h1>المحصّل في ' + s.year + '</h1><div class="sub">كل الدفعات اللي موعدها في ' + s.year + "، وكم انحصل منها</div></div></div>" +
+    '<section class="card"><div class="kv"><div><span>المستحق في ' + s.year + "</span><b>" + M(s.yearDue) + ' ر.س</b></div><div><span>انحصل</span><b style="color:var(--ok)">' + M(s.collectedYear) + ' ر.س</b></div>' +
+    '<div><span>الباقي</span><b style="color:var(--late)">' + M(s.yearLeft) + " ر.س</b></div></div>" +
+    '<p class="hint" style="margin:12px 0 0">الحساب: نجمع كل دفعة موعدها في ' + s.year + " (إيجار السنة ÷ عدد الدفعات)، والمحصّل هو اللي انسجل عليها. الدفعات المتأخرة من سنوات قبل ما تدخل هنا.</p></section>";
+  if (!order.length) return o + '<section class="card"><div class="empty">ما فيه دفعات موعدها في ' + s.year + "</div></section>";
+  o += '<section class="card"><h2>حسب الشقة</h2><ul class="list">' + order.map(function (k) {
+    var g = groups[k], due = sum(g.list, function (i) { return i.amount; }), paid = sum(g.list, function (i) { return i.paid; }), left = sum(g.list, function (i) { return i.remaining; });
+    var tags = g.list.map(function (i) { return '<span class="tag ' + i.state + '">' + ardate(i.due).replace(" " + s.year, "") + (i.state === "paid" ? " ✓" : i.partial ? " (جزء)" : "") + "</span>"; }).join(" ");
+    return '<li class="item' + (left > 0 && g.list.some(function (i) { return i.state === "late"; }) ? " late" : "") + '"><a class="badge-unit" href="#/unit/' + encodeURIComponent(g.unit_id) + '">' + esc(g.unit) + '</a><div class="main"><div class="title">' + esc(g.tenant) + '</div><div class="meta">' + g.list.length + " دفعات · مستحق " + M(due) + '</div><div class="meta">' + tags + "</div></div>" +
+      '<div class="end"><div class="amount" style="color:var(--ok)">' + M(paid) + "</div>" + (left > 0 ? '<div class="meta">باقي ' + M(left) + "</div>" : '<span class="tag paid">مكتملة</span>') + "</div></li>";
+  }).join("") + "</ul></section>";
+  return o;
+}
+
+/* ---------------- التنبيهات ---------------- */
+var BELL = '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>';
+var ALERT_DAYS = 14, PUSH = { checked: false, endpoint: null, busy: false };
+function endingSoon(units) { return units.filter(function (u) { return u.occupied && u.endDays != null && u.endDays <= 60; }).sort(function (a, b) { return a.endDays - b.endDays; }); }
+function alertCount(s) { return s.late.length + s.soon.filter(function (i) { return i.days <= ALERT_DAYS; }).length + endingSoon(s.units).filter(function (u) { return u.endDays <= 30; }).length; }
+function isIOS() { return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1); }
+function standalone() { return (window.matchMedia && matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true; }
+function pushSupported() { return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window; }
+function b64u(str) { var p = "=".repeat((4 - str.length % 4) % 4), b = atob((str + p).replace(/-/g, "+").replace(/_/g, "/")), a = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; }
+function swReg() { return navigator.serviceWorker.register("sw.js", { scope: "./" }).then(function () { return navigator.serviceWorker.ready; }); }
+function checkPush() {
+  if (!pushSupported()) { PUSH.checked = true; return; }
+  swReg().then(function (reg) { return reg.pushManager.getSubscription(); }).then(function (sub) {
+    PUSH.checked = true; PUSH.endpoint = sub ? sub.endpoint : null;
+    /* لو الاشتراك موجود بالجهاز بس انمسح من البيانات، نرجّعه */
+    if (sub && ready && ROLE !== "bot" && !S.push.some(function (x) { return x.endpoint === sub.endpoint; })) addSub(sub);
+    if (route().name === "alerts") render();
+  }, function () { PUSH.checked = true; });
+}
+function addSub(sub) {
+  var j = sub.toJSON();
+  S.push = S.push.filter(function (x) { return x.endpoint !== j.endpoint; });
+  S.push.push({ id: nid(), user: USER, endpoint: j.endpoint, keys: j.keys, ua: isIOS() ? "iPhone" : (navigator.userAgent.match(/Android|Mac|Windows/) || ["جهاز"])[0], at: nowStamp() });
+  save();
+}
+function enablePush() {
+  if (!CFG.vapid) { toast("ناقص إعداد الإشعارات"); return; }
+  PUSH.busy = true; render();
+  Notification.requestPermission().then(function (perm) {
+    if (perm !== "granted") throw new Error("denied");
+    return swReg().then(function (reg) {
+      return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(CFG.vapid) }).then(function (sub) {
+        addSub(sub); PUSH.endpoint = sub.endpoint;
+        return reg.showNotification("تم تفعيل التنبيهات ✓", { body: "بيوصلك إشعار الصبح لما تقرب الإيجارات أو يتأخر أحد", icon: "icon.png", lang: "ar", dir: "rtl", tag: "adama-test" });
+      });
+    });
+  }).then(function () { PUSH.busy = false; setFlash("تم تفعيل الإشعارات على هالجهاز"); render(); },
+    function (e) { PUSH.busy = false; render(); toast(e && e.message === "denied" ? "رفضت الإذن. فعّله من إعدادات الجوال ← الإشعارات" : "ما قدرت أفعّل الإشعارات"); });
+}
+function disablePush() {
+  swReg().then(function (reg) { return reg.pushManager.getSubscription(); }).then(function (sub) {
+    var ep = sub ? sub.endpoint : PUSH.endpoint;
+    S.push = S.push.filter(function (x) { return x.endpoint !== ep; }); save(); PUSH.endpoint = null;
+    return sub ? sub.unsubscribe() : true;
+  }).then(function () { setFlash("انقفلت الإشعارات على هالجهاز"); render(); }, function () { toast("ما قدرت أقفلها"); });
+}
+function testPush() {
+  swReg().then(function (reg) { return reg.showNotification("عمارة " + BUILDING, { body: "هذا إشعار تجربة. التنبيهات الحقيقية توصل كل يوم الساعة ٩ الصبح.", icon: "icon.png", lang: "ar", dir: "rtl", tag: "adama-test" }); });
+}
+function pushCard() {
+  var o = '<section class="card"><h2>إشعارات الجوال</h2>';
+  if (!pushSupported()) {
+    o += isIOS() && !standalone() ? '<p class="hint" style="margin:0">عشان توصلك الإشعارات على الآيفون: افتح الرابط من <b>سفاري</b> ← زر المشاركة ← <b>إضافة إلى الشاشة الرئيسية</b>، بعدها افتح التطبيق من الأيقونة وارجع لهالصفحة.</p>'
+      : '<p class="hint" style="margin:0">هالمتصفح ما يدعم الإشعارات. على الآيفون لازم تكون نسخة iOS ‏16.4 أو أحدث، والتطبيق مضاف للشاشة الرئيسية.</p>';
+  } else if (!CFG.vapid) {
+    o += '<p class="hint" style="margin:0">الإشعارات ناقصها إعداد.</p>';
+  } else if (Notification.permission === "denied") {
+    o += '<p class="hint" style="margin:0">الإشعارات مقفلة لهالتطبيق. افتح <b>الإعدادات</b> في الجوال ← <b>الإشعارات</b> ← <b>العدامة</b> وفعّلها، وارجع هنا.</p>';
+  } else if (!PUSH.checked) {
+    o += '<p class="hint" style="margin:0">جاري التحقق…</p>';
+  } else if (PUSH.endpoint) {
+    o += '<p class="hint" style="margin:-4px 0 12px">مفعّلة على هالجهاز ✓ كل يوم الساعة ٩ الصبح يوصلك إشعار إذا فيه إيجار قرّب (قبل أسبوعين، وأسبوع، و٣ أيام، ويوم) أو أحد تأخر أو عقد قرّب ينتهي.</p>' +
+      '<div class="send-grid"><button class="btn ghost" data-act="push-test">إشعار تجربة</button><button class="btn ghost" data-act="push-off">إيقاف</button></div>';
+  } else {
+    o += '<p class="hint" style="margin:-4px 0 12px">فعّلها ويوصلك إشعار على الجوال كل ما قرّب موعد إيجار أو تأخر أحد. كل واحد يفعّلها من جواله.</p>' +
+      '<button class="btn block" data-act="push-on"' + (PUSH.busy ? " disabled" : "") + ">" + svg(BELL, 18) + (PUSH.busy ? " جاري التفعيل…" : " فعّل الإشعارات") + "</button>";
+  }
+  if (S.push.length) o += '<p class="hint" style="margin:12px 0 0">مفعّلة على ' + S.push.length + " " + (S.push.length === 1 ? "جهاز" : "أجهزة") + ": " + esc(S.push.map(function (x) { return x.user + " (" + x.ua + ")"; }).join("، ")) + "</p>";
+  return o + "</section>";
+}
+function alertsView() {
+  var s = summary(), upcoming = s.soon.filter(function (i) { return i.days <= ALERT_DAYS; }), ending = endingSoon(s.units);
+  var o = back("#/", "الرئيسية") + '<div class="top"><div><h1>التنبيهات</h1><div class="sub">المتأخرين واللي يستحق خلال أسبوعين</div></div></div>' + pushCard();
+  o += '<section class="card"><h2>متأخرين (' + s.late.length + ")</h2>" + (s.late.length ? '<ul class="list">' + s.late.map(function (i) { return instItem(i, true); }).join("") + "</ul>" : '<div class="empty">ما فيه أحد متأخر 👌</div>') + "</section>";
+  o += '<section class="card"><h2>إيجارات قربت (' + upcoming.length + ")</h2>" + (upcoming.length ? '<ul class="list">' + upcoming.map(function (i) { return instItem(i, true); }).join("") + "</ul>" : '<div class="empty">ما فيه إيجارات خلال أسبوعين</div>') + "</section>";
+  if (ending.length) o += '<section class="card"><h2>عقود قربت تنتهي</h2><ul class="list">' + ending.map(function (u) { var st = u.endDays < 0 ? "late" : "soon";
+    return '<li class="item ' + st + '"><div class="badge-unit">' + esc(u.number) + '</div><div class="main"><div class="title">' + esc(u.tenant) + '</div><div class="meta">ينتهي ' + ardate(u.end) + '</div></div><div class="end"><span class="tag ' + st + '">' + (u.endDays < 0 ? "انتهى" : "باقي " + daysText(u.endDays).replace("بعد ", "")) + "</span></div></li>"; }).join("") + "</ul></section>";
+  return o;
+}
+
 function moreView() {
   var s = monthlySeries();
   return '<div class="top"><h1>التقارير</h1></div><section class="card"><h2>آخر 12 شهر</h2><div class="chart-legend"><span><i class="c-in"></i>المحصّل <b>' + M(s.totalCol) + '</b></span><span><i class="c-out"></i>المصروفات <b>' + M(s.totalSpent) + "</b></span></div>" +
@@ -468,6 +571,8 @@ function render() {
     case "expense": body = expenseView(r.id); active = "expenses"; break;
     case "account": body = accountView(); active = "home"; break;
     case "more": body = moreView(); break;
+    case "collected": body = collectedView(); active = "home"; break;
+    case "alerts": body = alertsView(); active = "home"; break;
     default: body = homeView(); active = "home";
   }
   var fl = flash ? '<div class="flash ' + flash.kind + '">' + esc(flash.msg) + "</div>" : ""; flash = null;
@@ -546,7 +651,10 @@ document.addEventListener("click", function (ev) {
     if (navigator.share) navigator.share({ text: txt }).catch(function () {}); else { try { navigator.clipboard.writeText(txt); toast("انسخ النص"); } catch (e) {} }
     return;
   }
+  if (act === "push-test") { testPush(); return; }
   if (!canWrite()) return;
+  if (act === "push-on") { enablePush(); return; }
+  if (act === "push-off") { if (confirm("توقف الإشعارات على هالجهاز؟")) disablePush(); return; }
   if (act === "exp-del") { if (!confirm("تحذف هالمصروف؟")) return; S.expenses = S.expenses.filter(function (e) { return String(e.id) !== String(id); }); save(); setFlash("انحذف المصروف"); go("#/expenses"); return; }
   if (act === "pay-del") {
     if (!confirm("تحذف هالدفعة؟ القسط يرجع مستحق.")) return;
@@ -581,6 +689,6 @@ setInterval(function () { if (PIN && !document.hidden && !dirty && !inflight && 
 /* ---------------- البداية ---------------- */
 try { PIN = localStorage.getItem(PIN_KEY); var c0 = JSON.parse(localStorage.getItem(CACHE_KEY) || "null"); if (PIN && c0 && c0.data) { S = normalize(c0.data); BASE = clone(S); VER = c0.version; USER = c0.user || ""; ready = true; } } catch (e) {}
 render();
-if (PIN) load(true);
+if (PIN) load(true).then(checkPush); else checkPush();
 window.__adama = { get S() { return S; } };
 })();
