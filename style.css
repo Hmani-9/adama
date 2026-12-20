@@ -394,3 +394,4 @@ button.btn.block, .send-grid .btn { width: 100%; }
 .hero .hero-sub { font-size: .8rem; opacity: .85; margin: -4px 0 12px; }
 .hero .hero-more { position: absolute; top: 14px; inset-inline-end: 16px; z-index: 1; color: #fff; opacity: .85; font-size: .8rem; text-decoration: none; padding: 4px 0; }
 .btn svg { vertical-align: -3px; }
+.hero .hero-sub a { color: #fff; text-decoration: underline; }

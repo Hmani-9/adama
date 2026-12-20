@@ -102,6 +102,7 @@ function summary() {
     totalRent: sum(units, function (u) { return u.rent; }),
     yearDue: sum(yearInst, function (i) { return i.amount; }), collectedYear: sum(yearInst, function (i) { return i.paid; }),
     yearLeft: sum(yearInst, function (i) { return i.remaining; }),
+    oldLate: sum(late.filter(function (i) { return (i.due || "") < y; }), function (i) { return i.remaining; }),
     expensesAll: sum(S.expenses, function (e) { return e.amount; }),
     late: late, lateAmount: sum(late, function (i) { return i.remaining; }),
     soon: soon, soonAmount: sum(soon, function (i) { return i.remaining; }),
@@ -280,7 +281,8 @@ function homeView() {
     '<div class="w-greet">' + greet.split(" ").map(function (w, i) { return '<span style="animation-delay:' + (i * 0.12) + 's">' + esc(w) + "</span>"; }).join(" ") + "</div>" +
     '<h1 class="w-title"><span class="w-small">عمارة</span> ' + esc(BUILDING) + '</h1><div class="w-date">' + ardate(t) + " <i></i> " + hijri(t) + '</div><div id="save" class="save"></div></header>';
   o += '<section class="hero"><a class="hero-more" href="#/collected">التفاصيل ←</a><div class="label">المحصّل من إيجارات ' + s.year + '</div><div class="big">' + M(s.collectedYear) + ' <small>ر.س</small></div><div class="progress"><span style="width:' + pct + '%"></span></div>' +
-    '<div class="hero-sub">من أصل ' + M(s.yearDue) + " ر.س مستحقة في " + s.year + (s.yearLeft > 0 ? "، باقي " + M(s.yearLeft) : "، كلها انحصلت 👌") + "</div>" +
+    '<div class="hero-sub">من أصل ' + M(s.yearDue) + " ر.س مستحقة في " + s.year + (s.yearLeft > 0 ? "، باقي " + M(s.yearLeft) : "، كلها انحصلت 👌") +
+    (s.oldLate > 0 ? '<br>ومتأخرات من سنوات قبل: <a href="#/payments">' + M(s.oldLate) + " ر.س</a>" : "") + "</div>" +
     '<div class="row"><div class="pill"><div class="label">الإيجار السنوي</div><b class="num">' + money(s.totalRent) + '</b></div><a class="pill" href="#/expenses"><div class="label">كل المصروفات</div><b class="num">' + money(s.expensesAll) + "</b></a></div></section>";
   o += '<a class="balance-widget" href="#/account"><div class="bw-top"><span class="bw-label">' + svg('<path d="M3 10 12 4l9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18"/>', 18) + ' رصيدنا في الحساب</span><span class="bw-edit">تعديل ←</span></div>' +
     '<div class="bw-amount">' + M(a.balance) + ' <small>ر.س</small></div><div class="bw-sub">' +
